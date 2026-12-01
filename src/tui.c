@@ -740,24 +740,125 @@ static void show_replay(App *a) {
     free(buf);
 }
 
-static const char *HELP =
-    "FileDNA terminal interface  -  ELEC462 Team 11\n\n"
-    "Global\n"
-    "  1-5 / Tab / Left / Right   switch tab\n"
-    "  b                          save current folder as baseline\n"
-    "  q                          quit\n\n"
-    "Live      real-time events with alerts and statistics\n"
-    "  Up/Down scroll (turns follow off)   f follow newest events\n"
-    "  a alerts only   c check now   r write report   s take snapshot\n\n"
-    "Integrity compare folder with baseline\n"
-    "  c re-check   r write report to filedna-report.txt\n\n"
-    "Files     tree of every file with status against the baseline\n"
-    "  c changed only   r rescan   Enter fingerprints of the selected file\n\n"
-    "Time Machine  compare any two saved snapshots\n"
-    "  s take snapshot   Space mark A then B   x clear   Tab switch list/result\n\n"
-    "History   search the recorded event log\n"
-    "  / file text   t cycle event type   a alerts only\n"
-    "  Enter incident replay around selected event   l reload\n";
+/* ---------- help screen ---------- */
+/* key == NULL: section title; key == "": blank separator line */
+typedef struct { const char *key, *desc; } HelpRow;
+static const HelpRow HELP_ROWS[] = {
+    { NULL, "Everywhere" },
+    { "1-5", "go to tab 1-5" },
+    { "Left Right", "previous / next tab" },
+    { "Tab", "next tab (see 4)" },
+    { "b", "save baseline snapshot" },
+    { "?  q", "this help  /  quit" },
+    { "", "" },
+    { NULL, "Lists (every tab)" },
+    { "Up Down j k", "move the selection" },
+    { "PgUp PgDn", "page up / down" },
+    { "Home  g", "first line" },
+    { "End  G", "last line" },
+    { "", "" },
+    { NULL, "1 Live" },
+    { "f", "follow newest events" },
+    { "a", "alerts only on / off" },
+    { "Enter", "event details" },
+    { "c", "check now (Integrity)" },
+    { "r", "write report file" },
+    { "s", "take a snapshot" },
+    { "", "" },
+    { NULL, "2 Integrity" },
+    { "c", "re-check vs baseline" },
+    { "r", "write report file" },
+    { "", "" },
+    { NULL, "3 Files" },
+    { "c", "changed files only" },
+    { "r", "rescan the folder" },
+    { "Enter", "file fingerprints" },
+    { "", "" },
+    { NULL, "4 Time Machine" },
+    { "Space", "mark A, then B" },
+    { "x", "clear marks" },
+    { "s", "take a snapshot" },
+    { "Tab", "list <-> comparison" },
+    { "", "" },
+    { NULL, "5 History" },
+    { "/", "search by file name" },
+    { "t", "cycle event type" },
+    { "a", "alerts only on / off" },
+    { "l", "reload the log" },
+    { "Enter", "incident replay (30 s)" },
+};
+#define NHELP ((int)(sizeof HELP_ROWS / sizeof HELP_ROWS[0]))
+#define HELP_KEYW 12 /* key column: keys up to 11 characters; descriptions at most 22 */
+
+static void help_row(int y, int x, int w, const HelpRow *r) {
+    if (w <= 0) return;
+    if (!r->key) { /* section title, same cyan as the directory lines in Files */
+        attron(COLOR_PAIR(C_INFO) | A_BOLD);
+        mvaddnstr(y, x, r->desc, w);
+        attroff(COLOR_PAIR(C_INFO) | A_BOLD);
+        return;
+    }
+    attron(A_BOLD);
+    mvprintw(y, x + 1, "%-*.*s", HELP_KEYW, w - 1 < HELP_KEYW ? (w > 1 ? w - 1 : 0) : HELP_KEYW, r->key);
+    attroff(A_BOLD);
+    if (w > HELP_KEYW + 2) mvaddnstr(y, x + HELP_KEYW + 2, r->desc, w - HELP_KEYW - 2); /* 1 + key + 1 */
+}
+
+/* Two columns when the whole list fits (80x24 and larger), otherwise one
+ * scrolling column. Esc, q, ? or Enter closes it. */
+static void show_help(void) {
+    int top = 0;
+    for (;;) {
+        int rows, cols;
+        getmaxyx(stdscr, rows, cols);
+        erase();
+        int h = rows - 3; /* box from row 0 to rows-2, footer on rows-1 */
+        box_title(0, 0, rows - 1, cols, "Help - keyboard shortcuts");
+        int split = 0, best = NHELP;
+        if (cols >= 78) /* break before a section title so both halves fit */
+            for (int i = 1; i < NHELP; i++) {
+                if (HELP_ROWS[i].key) continue;
+                int left = HELP_ROWS[i - 1].key && !*HELP_ROWS[i - 1].key ? i - 1 : i;
+                int m = left > NHELP - i ? left : NHELP - i;
+                if (m <= h && m < best) { best = m; split = i; }
+            }
+        int more_up = 0, more_down = 0;
+        if (split) {
+            int cw = (cols - 4) / 2;
+            for (int i = 0; i < split; i++) help_row(1 + i, 2, cw - 1, &HELP_ROWS[i]);
+            attron(COLOR_PAIR(C_DIM));
+            mvvline(1, 2 + cw, ACS_VLINE, h);
+            attroff(COLOR_PAIR(C_DIM));
+            for (int i = split; i < NHELP; i++) help_row(1 + i - split, 4 + cw, cols - 6 - cw, &HELP_ROWS[i]);
+            top = 0;
+        } else {
+            if (top > NHELP - h) top = NHELP - h;
+            if (top < 0) top = 0;
+            for (int i = 0; i < h && top + i < NHELP; i++) help_row(1 + i, 2, cols - 4, &HELP_ROWS[top + i]);
+            more_up = top > 0;
+            more_down = top + h < NHELP;
+        }
+        attron(COLOR_PAIR(C_TITLE));
+        mvhline(rows - 1, 0, ' ', cols);
+        mvaddnstr(rows - 1, 0, more_up || more_down ? " Up/Down PgUp/PgDn scroll   Esc, q or ? close "
+                                                    : " FileDNA - ELEC462 Team 11      Esc, q or ? close ", cols);
+        attroff(COLOR_PAIR(C_TITLE));
+        if (more_up || more_down) {
+            attron(COLOR_PAIR(C_WARN) | A_BOLD);
+            mvaddstr(rows - 1, cols - 9 > 0 ? cols - 9 : 0, more_down ? " more v " : " more ^ ");
+            attroff(COLOR_PAIR(C_WARN) | A_BOLD);
+        }
+        refresh();
+        int ch = getch();
+        if (ch == 27 || ch == 'q' || ch == '?' || ch == '\n') break;
+        if (ch == KEY_UP || ch == 'k') top--;
+        else if (ch == KEY_DOWN || ch == 'j') top++;
+        else if (ch == KEY_PPAGE) top -= h;
+        else if (ch == KEY_NPAGE) top += h;
+        else if (ch == KEY_HOME || ch == 'g') top = 0;
+        else if (ch == KEY_END || ch == 'G') top = NHELP;
+    }
+}
 
 int tui_run(const char *root, const char *protect_csv, int burst_n, int burst_secs) {
     char abs[PATH_MAX];
@@ -817,7 +918,7 @@ int tui_run(const char *root, const char *protect_csv, int burst_n, int burst_se
         if (ch == '\t' && a.tab != 3) { a.tab = (a.tab + 1) % NTABS; goto tabchanged; }
         if (ch == KEY_RIGHT) { a.tab = (a.tab + 1) % NTABS; goto tabchanged; }
         if (ch == KEY_LEFT) { a.tab = (a.tab + NTABS - 1) % NTABS; goto tabchanged; }
-        if (ch == '?') { popup("Help", HELP); continue; }
+        if (ch == '?') { show_help(); continue; }
         if (ch == 'b') { do_baseline(&a); refresh_diff(&a); refresh_files(&a); continue; }
         goto handle;
 tabchanged:
