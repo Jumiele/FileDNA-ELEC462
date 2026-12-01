@@ -1,0 +1,33 @@
+# build output (make clean removes both)
+/filedna
+/build/
+*.o
+*.d
+
+# runtime data written by the program
+.filedna/
+filedna-report.txt
+*.snap
+events.log
+
+# kept test work directories (FILEDNA_KEEP=1)
+filedna-test.*/
+
+# debugging / analysis output
+core
+core.*
+vgcore.*
+*.gcda
+*.gcno
+*.gcov
+
+# personal editor and tool configuration
+.vscode/
+.idea/
+*.swp
+*~
+.DS_Store
+.claude/settings.local.json
+
+# local AI-assistant instructions (not part of the deliverable; AI use is disclosed in README.md)
+AGENTS.md
